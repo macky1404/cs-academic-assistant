@@ -6,17 +6,17 @@ import pandas as pd
 # ========================================================
 # SETTINGS
 # ========================================================
-# This must match your Snowflake Database and Table names
+# Ensure this matches your Database.Schema.Table in Snowflake
 CS_TABLE_PATH = "CS.CS_SCHEMA.CS_TABLE"
 
-# This function handles the "Secret" connection for the Public Link
 @st.cache_resource
 def init_connection():
+    """Handles connection for both Internal Snowflake and Public Streamlit Cloud."""
     try:
-        # Try this first (works inside Snowflake)
+        # Works when running natively inside Snowflake
         return get_active_session()
     except Exception:
-        # If that fails, use the Secrets (works on Public Streamlit Cloud)
+        # Works when running on the Public Web using Streamlit Secrets
         return Session.builder.configs(st.secrets["snowflake"]).create()
 
 session = init_connection()
@@ -33,9 +33,10 @@ st.caption("Using Snowflake Cortex & RAG for Real-Time Academic Support")
 # SEMANTIC RETRIEVAL (RAG ENGINE)
 # ========================================================
 def retrieve_context(user_input: str, top_k: int = 3) -> pd.DataFrame:
-    # We use 'multilingual-e5-large' and 1024 to match your database sync
+    """Uses 1024-dimension embeddings to search the 1,905 records."""
     safe_input = user_input.replace("'", "''")
 
+    # We use multilingual-e5-large to match your database sync
     sql = f"""
         WITH q AS (
             SELECT SNOWFLAKE.CORTEX.EMBED_TEXT_1024(
@@ -57,6 +58,7 @@ def retrieve_context(user_input: str, top_k: int = 3) -> pd.DataFrame:
 # PROMPT BUILDER
 # ========================================================
 def build_prompt(context_df: pd.DataFrame, user_question: str) -> str:
+    """Gives the AI the specific facts from your CSV files."""
     if context_df.empty:
         context_text = "No relevant department records were found."
     else:
@@ -66,11 +68,11 @@ def build_prompt(context_df: pd.DataFrame, user_question: str) -> str:
         )
 
     return f"""
-    You are a professional Academic Assistant for the Computer Science Department.
-    Answer the student question using ONLY the official department references provided below.
+    You are a professional AI Assistant for the University Computer Science Department.
+    Answer the student question using ONLY the official department facts provided below.
     If the answer is not in the facts, politely tell the student to contact the department office.
 
-    DEPARTMENT REFERENCES:
+    DEPARTMENT FACTS:
     {context_text}
 
     STUDENT QUESTION:
@@ -83,13 +85,13 @@ def build_prompt(context_df: pd.DataFrame, user_question: str) -> str:
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-# Display chat history
+# Show previous messages
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
 
 # User Input
-if prompt := st.chat_input("Ask about the CS department..."):
+if prompt := st.chat_input("Ask a question about the CS Department..."):
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
         st.markdown(prompt)
@@ -97,13 +99,13 @@ if prompt := st.chat_input("Ask about the CS department..."):
     with st.chat_message("assistant"):
         with st.spinner("Searching department database..."):
             try:
-                # 1. Retrieval: Get the 1,905 facts comparison
+                # 1. RETRIEVAL
                 context_df = retrieve_context(prompt)
                 
-                # 2. Augmentation: Prepare the AI instructions
+                # 2. AUGMENTATION
                 ai_prompt = build_prompt(context_df, prompt).replace("'", "''")
 
-                # 3. Generation: Use Mistral to speak naturally
+                # 3. GENERATION
                 query = f"SELECT SNOWFLAKE.CORTEX.COMPLETE('mistral-large2', '{ai_prompt}') AS RESPONSE"
                 result = session.sql(query).collect()
                 response = result[0]["RESPONSE"]
